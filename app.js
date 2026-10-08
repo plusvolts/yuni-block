@@ -1,7 +1,7 @@
 /* 윤이 블록 — 앱 로직 (의존성 없음). 영어 앱 v1.3.3 뼈대 + 세 앱 공통 코드(아빠 화면·별·한국어 녹음) */
 (() => {
   'use strict';
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const C = window.CONTENT; const BK = window.BLOCKS; const B = C.blocks;
   const U = C.units;
   const DAYS = 5;
@@ -312,14 +312,15 @@
 
   /* ================= 수업 만들기 ================= */
   const missionsOf = (u, d) => ((U[u].days[d - 1] || {}).m || []);
-  function reviewMission(u, d) { // 앞 일차(없으면 앞 단원 마지막 일차) 첫 미션 — 약한 블록이 든 미션 우선 (CREQ-66)
+  const REVIEW_N = 2; // v1.2.0: 복습 미션 2개 (둘째 날부터, 후보가 1개뿐이면 1개)
+  function reviewMissions(u, d, n = REVIEW_N) { // 앞 일차(없으면 앞 단원) 미션 중 약한 블록이 든 미션 우선 → 그다음 최근 것 (CREQ-66). 서로 다른 미션 n개
     const cands = [];
     for (let ui = u; ui >= 0; ui--) for (let di = (ui === u ? d - 1 : DAYS); di >= 1; di--) for (const m of missionsOf(ui, di)) if (!m.given) cands.push({ u: ui, d: di, m });
-    if (!cands.length) return null;
+    if (!cands.length) return [];
     const weak = t => S.weak[t] || 0;
     const score = x => [...BK.typesIn(BK.parseProg(x.m.sol))].reduce((s, t) => s + weak(t), 0);
-    const best = cands.slice(0, 6).sort((a, b) => score(b) - score(a));
-    return best[0].m && score(best[0]) > 0 ? best[0] : cands[0];
+    // 최근 6개 안에서 약한 점수 높은 순(같으면 최근 순, 정렬은 안정적) → 앞에서 n개
+    return cands.slice(0, 6).map((x, i) => ({ x, i, sc: score(x) })).sort((a, b) => b.sc - a.sc || a.i - b.i).slice(0, n).map(o => o.x);
   }
   function buildStep(u, d, s) {
     if (L && L.u === u && L.d === d && L.built) { if (!L.built[s]) L.built[s] = makeStep(u, d, s); return L.built[s]; }
@@ -328,7 +329,7 @@
   function makeStep(u, d, s) {
     const id = STEPS[s].id; const day = U[u].days[d - 1];
     if (id === 'greet') return [{ type: 'greet' }];
-    if (id === 'review') { const r = reviewMission(u, d); return r ? [{ type: 'mission', m: r.m, u: r.u, d: r.d, review: true }] : [{ type: 'msg', text: '오늘은 첫날! 복습 없이 바로 새 블록으로 가요 🚀' }]; }
+    if (id === 'review') { const rs = reviewMissions(u, d); return rs.length ? rs.map(r => ({ type: 'mission', m: r.m, u: r.u, d: r.d, review: true })) : [{ type: 'msg', text: '오늘은 첫날! 복습 없이 바로 새 블록으로 가요 🚀' }]; }
     if (id === 'new') { const ts = day.unlock || []; return ts.length ? ts.map(t => ({ type: 'learn', t })) : [{ type: 'msg', text: '오늘은 새 블록 없이 연습하는 날! 바로 미션으로 가요 🧩' }]; }
     if (id === 'mission') return missionsOf(u, d).map((m, i) => ({ type: 'mission', m, u, d, fix: !!m.given, idx: i }));
     return [{ type: 'free' }];
@@ -418,7 +419,7 @@
     render('lesson', lessonFrame(`<div class="stage"><div class="prompt">
         <div class="robot">${up.bg}</div>
         <div class="bubble">${esc(up.title)} ${L.d}일차<small>${esc(story)}</small></div>
-        <div class="row" style="flex-wrap:wrap;justify-content:center">${f ? friendHtml(f, true) : ''}<span class="chip">🏅 레벨 ${level()}</span><span class="chip">🧩 미션 ${missionsOf(L.u, L.d).length + (reviewMission(L.u, L.d) ? 1 : 0)}개</span>${nb ? `<span class="chip">✨ 새 블록: ${esc(nb)}</span>` : ''}</div>
+        <div class="row" style="flex-wrap:wrap;justify-content:center">${f ? friendHtml(f, true) : ''}<span class="chip">🏅 레벨 ${level()}</span><span class="chip">🧩 미션 ${missionsOf(L.u, L.d).length + reviewMissions(L.u, L.d).length}개</span>${nb ? `<span class="chip">✨ 새 블록: ${esc(nb)}</span>` : ''}</div>
       </div>
       <div class="next-row"><button class="btn primary" data-act="next">시작! ▶</button></div></div>`), { ...baseHandlers(), next: nextAct });
     const my = actToken;
@@ -536,12 +537,13 @@
       if (r.why === 'more' && trigger === 'flag' && chars.some(c => c.hat === 'tap')) { setHint(`${charDefs.find(c => c.id !== 'lead').name}를 톡 해 봐!`); await ko('이제 친구를 톡 해 봐!'); return; }
       if (r.why === 'more' && trigger === 'tap') { return; }
       fails++; boop(); const at = Number(S.settings.hintAt) || 2;
-      if (fails >= at) { markWeak(m.sol, 1); S.hints[a.u] = (S.hints[a.u] || 0) + 1; save(); }
+      if (fails >= at) { markWeak(m.sol, 1); S.hints[a.u] = (S.hints[a.u] || 0) + 1; save(); } // 약한 블록 기록: 틀린 횟수가 설정값(기본 2 = 첫 힌트 때)에 닿으면
       const why = r.why === 'order' ? '순서가 달라! 순서를 잘 봐.' : r.why === 'need' ? `${B[r.need].name} 블록을 꼭 써야 해.` : r.why === 'tap' ? '친구는 톡 해서 움직여야 해.' : r.why === 'max' ? `블록 ${r.max}개로 해 볼까? 반복 블록을 써 봐.` : pick(C.lines.retry);
-      setHint(why);
-      if (fails === 1) { const need = firstMissing(sols[cur], progs[cur]); if (need) ws.highlight(need); await ko(why); }
-      else if (fails === 2) { ws.showGhost(sols[cur]); await ko(`${why} 흰 자리를 보고 놓아 봐`); }
-      else { ws.showGhost(sols[cur]); revealNext(() => { award(false); nextAct(); }); await ko('정답을 보여줄게. 똑같이 놓고 실행하면 별을 받아!'); }
+      // v1.2.0 힌트 한 번 늦게: 1번째 격려만 → 2번째 빠진 블록 강조 → 3번째 흰 자리 → 4번째부터 정답 + 다음 ▶ (공통 07·64)
+      if (fails === 1) { setHint(''); ws.highlight(null); await ko(pick(C.lines.retry)); }
+      else if (fails === 2) { setHint(why); const need = firstMissing(sols[cur], progs[cur]); if (need) ws.highlight(need); await ko(why); }
+      else if (fails === 3) { setHint(why); ws.highlight(null); ws.showGhost(sols[cur]); await ko(`${why} 흰 자리를 보고 놓아 봐`); }
+      else { setHint(why); ws.showGhost(sols[cur]); revealNext(() => { award(false); nextAct(); }); await ko('정답을 보여줄게. 똑같이 놓고 실행하면 별을 받아!'); }
     }
     const my = actToken;
     (async () => { if (!L.heard.mission) { L.heard.mission = 1; await ko('블록을 끌어다 붙이고 실행을 눌러 봐!'); } if (my !== actToken) return; await ko(say); })();
@@ -871,7 +873,7 @@
         <label>한국어 말 속도<select data-set="koRate">${[['0.8', '천천히'], ['0.9', '보통 (추천)'], ['1', '빠르게']].map(([v, n]) => `<option value="${v}"${Number(st.koRate) === Number(v) ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
         <div class="row" style="flex-wrap:wrap"><button class="btn small" data-act="kotest">🔈 한국어 들어보기</button><span class="muted">${koVoices().length ? `이 기기의 한국어 목소리 ${koVoices().length}개` : '⚠️ 한국어 목소리를 못 찾았어요. 아래 안내를 보세요'}</span></div>
         <label>캐릭터 이동 속도<select data-set="speed">${[['normal', '보통'], ['slow', '느리게']].map(([v, n]) => `<option value="${v}"${st.speed === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
-        <label>힌트 기록 기준<select data-set="hintAt">${[[2, '2번 틀리면 (기본)'], [1, '1번 틀리면'], [3, '3번 틀리면']].map(([v, n]) => `<option value="${v}"${Number(st.hintAt) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>약한 블록 기록 기준 (미션에서 몇 번 틀리면)<select data-set="hintAt">${[[2, '2번 틀리면 (기본, 첫 힌트 때)'], [1, '1번 틀리면'], [3, '3번 틀리면 (흰 자리 힌트 때)']].map(([v, n]) => `<option value="${v}"${Number(st.hintAt) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>하루 최대 시간(분)<input data-set="dailyLimit" type="number" min="5" max="120" value="${st.dailyLimit}"></label>
         <label>별 목표(개)<input data-set="goalStars" type="number" min="5" max="999" value="${st.goalStars}"></label>
         <label>목표 보상<input data-set="goalText" value="${esc(st.goalText)}"></label>

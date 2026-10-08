@@ -1,5 +1,6 @@
 # 윤이 블록 자동 테스트: 저장소 폴더에서 python3 -m http.server 8765 (다른 포트는 PORT=8781), test 폴더에서 python3 flow.py tab 1280 800 0 / phone 390 844 1
 # 점검: 하루 흐름(인사→복습→새 블록→미션→자유 만들기→하루 끝), 공통 요구사항(별 64·암호 61·통계 62·탭 63·이전 17·저장키 16), 미션 60개 정답 예시 자동 풀이
+# v1.2.0: 복습 미션 2개(둘째 날부터, 약한 블록 우선), 미션 힌트 순서(1 격려 → 2 빠진 블록 강조 → 3 흰 자리 → 4 정답·다음▶), 팔레트 개수(필요 블록 + 2~3, 최소 4)
 import asyncio, sys, json, os
 from playwright.async_api import async_playwright
 URL = 'http://localhost:%s/' % os.environ.get('PORT', '8765')
@@ -50,7 +51,7 @@ async def run(name, vw, vh, mobile):
         # ---- 하루 흐름 (1단원 1일차) ----
         await pg.click('[data-act=go]'); await pg.wait_for_timeout(400)
         seen = set(); T64 = {}; prev_tested = False; wrong_done = False
-        for step in range(400):
+        for step in range(600):  # v1.2.0: 복습 2개가 늘어 하루 흐름이 길어짐
             await pg.wait_for_timeout(250)
             if await pg.evaluate("!!document.querySelector('.reward .big-stars')"):
                 await pg.screenshot(path=f'../shots/{name}-9-reward.png')
@@ -113,10 +114,12 @@ async def run(name, vw, vh, mobile):
             elif t == 'mission':
                 k = await cur(); s0 = await stars()
                 if act['fix'] and 'fix' not in T64:
-                    # 고치기 미션: 주어진 틀린 프로그램 그대로 실행 → 실패(별 0) → 3번 실패 뒤 정답 보여주고 "다음 ▶" → 넘어가면 별 0, 이전으로 와서 맞혀도 별 0
+                    # 고치기 미션: 주어진 틀린 프로그램 그대로 실행 → 실패(별 0) → 4번 실패 뒤(v1.2.0, 전엔 3번) 정답 보여주고 "다음 ▶" → 넘어가면 별 0, 이전으로 와서 맞혀도 별 0
                     for _ in range(3):
                         await pg.click('[data-act=run]'); await pg.wait_for_function("!YUNI.stage || YUNI.stage.running===0"); await pg.wait_for_timeout(500)
-                    btn = await pg.locator('[data-act=skipnext]').count(); ghost = await pg.locator('.ghost-slot').count(); s1 = await stars()
+                    early = await pg.locator('[data-act=skipnext]').count()  # 3번째까지는 정답 버튼 없음
+                    await pg.click('[data-act=run]'); await pg.wait_for_function("!YUNI.stage || YUNI.stage.running===0"); await pg.wait_for_timeout(500)
+                    btn = await pg.locator('[data-act=skipnext]').count() if early == 0 else 0; ghost = await pg.locator('.ghost-slot').count(); s1 = await stars()
                     body = await pg.inner_text('body'); calm = '땡' not in body
                     await pg.screenshot(path=f'../shots/{name}-4-reveal.png')
                     await pg.click('[data-act=skipnext]'); await moved_from(k); s2 = await stars()
@@ -125,6 +128,17 @@ async def run(name, vw, vh, mobile):
                     T64['fix'] = btn == 1 and ghost == 1 and calm and s1 == s0 and s2 == s0 and back and s3 == s0
                     print(' 64 fix: reveal', btn, ghost, calm, ' stars', s0, s1, '-> skip', s2, '-> prev+correct', s3, back)
                     continue
+                if 'hint' not in T64 and not act['fix'] and not act['chars']:
+                    # v1.2.0 힌트 순서: 빈 블록판으로 4번 실행 → 1 격려만(힌트 글·강조·흰 자리 없음) → 2 빠진 블록 강조(glow) → 3 흰 자리(ghost) → 4 정답 + 다음 ▶
+                    seq = []
+                    for n in range(4):
+                        await pg.evaluate("YUNI.lesson.setProg('lead', ['flag'])"); await pg.click('[data-act=run]'); await pg.wait_for_function("!YUNI.stage || YUNI.stage.running===0"); await pg.wait_for_timeout(500)
+                        seq.append(await pg.evaluate("[document.querySelector('#hint').textContent.trim().length>0, document.querySelectorAll('.blk.pal.glow').length, document.querySelectorAll('.ghost-slot').length, document.querySelectorAll('[data-act=skipnext]').length]"))
+                    print(' hint seq:', seq)
+                    T64['hint'] = seq[0] == [False, 0, 0, 0] and seq[1][:2] == [True, 1] and seq[1][2:] == [0, 0] and seq[2][1:] == [0, 1, 0] and seq[3][2:] == [1, 1]
+                    # 팔레트가 폰 세로에서도 넘치지 않는지 (줄바꿈)
+                    REQ['CREQ-53 팔레트가 화면 폭 안에서 줄바꿈'] = await pg.evaluate("(()=>{const p=document.querySelector('.palette'); const r=p.getBoundingClientRect(); return p.scrollWidth<=p.clientWidth+1 && r.right<=innerWidth+1})()")
+                    await pg.screenshot(path=f'../shots/{name}-4-hint.png')
                 if 'reset' not in REQ:
                     # ↺ 처음부터: 블록판이 처음 상태(시작 블록만 또는 고치기 문제의 주어진 블록)로, 무대도 처음 자리로
                     await pg.evaluate("YUNI.lesson.setProg('lead', ['flag','right:1','left:1'])"); await pg.click('[data-act=run]'); await pg.wait_for_function("!YUNI.stage || YUNI.stage.running===0")
@@ -145,7 +159,8 @@ async def run(name, vw, vh, mobile):
                 REQ['CREQ-56 자유 만들기 저장 → 내 작품·별 2'] = await pg.evaluate("YUNI.state.works.length===1") and s1 >= s0 + 2
         print(' 64', T64)
         REQ['공통 64 새 블록: 틀리면 0, 다시 맞히면 별 1, 땡 없음'] = T64.get('learn') is True
-        REQ['공통 64 고치기 미션: 3번 실패 뒤 정답·다음▶, 넘어가면 0, 이전으로 맞혀도 0'] = T64.get('fix') is True
+        REQ['공통 64 고치기 미션: 4번 실패 뒤 정답·다음▶, 넘어가면 0, 이전으로 맞혀도 0'] = T64.get('fix') is True
+        REQ['공통 07 미션 힌트 순서: 1 격려 → 2 블록 강조 → 3 흰 자리 → 4 정답'] = T64.get('hint') is True
         REQ['CREQ-54 미션 정답이면 별 1'] = T64.get('mission') is True
         # 공통 65: 하루 흐름에서 ko()가 읽은 문장이 녹음 목록(audio-ko/index.json)에 얼마나 있는지 (문장 . ! ? 단위, app.js ko()와 같은 규칙)
         cov = await pg.evaluate("""fetch('audio-ko/index.json').then(r=>r.json()).then(idx=>{ const key=t=>String(t).replace(/\\s+/g,' ').trim();
@@ -155,8 +170,19 @@ async def run(name, vw, vh, mobile):
         pct = 100 * (cov['n'] - len(cov['miss'])) / max(1, cov['n'])
         print(f" 65 한국어 녹음: 읽은 문장 {cov['n']}개 중 녹음 있음 {pct:.1f}% (녹음 목록 {cov['files']}개), 빠진 문장:", cov['miss'])
         REQ['공통 65 읽은 한국어 문장 95% 이상 녹음'] = cov['n'] > 0 and pct >= 95
-        # ---- 미션 60개 정답 예시 자동 풀이 (진도 코드로 각 일차 미션 단계 진입) ----
-        fails = []
+        # ---- v1.2.0 복습 미션 2개: 첫날은 안내만, 둘째 날은 후보 1개, 셋째 날부터 2개(서로 다른 미션), 약한 블록이 든 미션이 먼저 ----
+        rv = {}
+        for (u, d, weak) in [(0, 1, {}), (0, 2, {}), (0, 3, {}), (2, 1, {'left': 9})]:
+            await pg.evaluate("YUNI.state.pos={u:%d,d:%d,s:1}; YUNI.state.weak=%s; YUNI.state.log={}; localStorage.setItem('yuni-block-v1', JSON.stringify(YUNI.state))" % (u, d, json.dumps(weak)))
+            await pg.goto(URL); await pg.wait_for_timeout(300); await pg.click('[data-act=go]'); await pg.wait_for_timeout(300)
+            rv[(u, d)] = await pg.evaluate("YUNI.lesson.acts.map(a=>({type:a.type, review:!!a.review, name:a.m&&a.m.name, sol:a.m&&a.m.sol}))")
+        print(' review:', {k: [a['name'] or a['type'] for a in v] for k, v in rv.items()})
+        isrv = lambda v: all(a['type'] == 'mission' and a['review'] for a in v)
+        REQ['CREQ-66 복습: 첫날 안내만, 둘째 날 1개, 셋째 날부터 2개(다른 미션)'] = [a['type'] for a in rv[(0, 1)]] == ['msg'] and len(rv[(0, 2)]) == 1 and isrv(rv[(0, 2)]) and len(rv[(0, 3)]) == 2 and isrv(rv[(0, 3)]) and rv[(0, 3)][0]['name'] != rv[(0, 3)][1]['name']
+        REQ['CREQ-66 복습: 약한 블록이 든 미션이 먼저'] = len(rv[(2, 1)]) == 2 and any(x.startswith('left') for x in rv[(2, 1)][0]['sol']) and rv[(2, 1)][0]['name'] != rv[(2, 1)][1]['name']
+        await pg.evaluate("YUNI.state.weak={}; localStorage.setItem('yuni-block-v1', JSON.stringify(YUNI.state))")
+        # ---- 미션 60개 정답 예시 자동 풀이 (진도 코드로 각 일차 미션 단계 진입) + 팔레트 개수(필요 블록 + 2~3개, 최소 4, 배운 블록 안에서) ----
+        fails = []; pal_bad = []
         for u in range(6):
             for d in range(1, 6):
                 await pg.evaluate("YUNI.state.pos={u:%d,d:%d,s:3}; YUNI.state.log={}; localStorage.setItem('yuni-block-v1', JSON.stringify(YUNI.state))" % (u, d))  # 하루 별 50개 제한에 안 걸리게 그날 기록 비움
@@ -164,6 +190,8 @@ async def run(name, vw, vh, mobile):
                 for i in range(2):
                     act = await pg.evaluate("(()=>{const a=YUNI.act; return a && {type:a.type, sol:a.m&&a.m.sol, chars:a.m&&a.m.chars, name:a.m&&a.m.name}})()")
                     if not act or act['type'] != 'mission': fails.append(f'{u+1}-{d} #{i}: 미션 아님 {act}'); break
+                    pal = await pg.evaluate("(()=>{const m=YUNI.act.m; const un=YUNI.unlockedUpTo(YUNI.lesson.u, YUNI.lesson.d).filter(t=>!BLOCKS.isHat(t)); const need=new Set(); for(const p of [m.sol,m.given].concat((m.chars||[]).flatMap(c=>[c.sol,c.given]))) if(p) for(const t of BLOCKS.typesIn(BLOCKS.parseProg(p))) if(!BLOCKS.isHat(t)) need.add(t); const pals=[...document.querySelectorAll('[data-pal]')].map(e=>e.dataset.pal); return {n:pals.length, exp:Math.min(un.length, Math.max(4, need.size+(need.size<=2?3:2))), inUn:pals.every(t=>un.includes(t)), hasNeed:[...need].every(t=>pals.includes(t))}})()")
+                    if not (pal['n'] == pal['exp'] and pal['inUn'] and pal['hasNeed']): pal_bad.append(f'{u+1}-{d} {act["name"]}: {pal}')
                     k = await cur(); s0 = await stars()
                     await solve(act['sol'], act['chars'])
                     try: await moved_from(k, 8000)
@@ -171,6 +199,8 @@ async def run(name, vw, vh, mobile):
                     if await stars() != s0 + 1 and not await pg.evaluate("!!document.querySelector('.reward .big-stars')"): fails.append(f'{u+1}-{d} {act["name"]}: 별 안 오름')
         REQ['CREQ-54 미션 60개 정답 예시로 모두 풀림'] = not fails
         if fails: print(' 미션 실패:', fails)
+        REQ['CREQ-53 팔레트 = 필요 블록 + 2~3개(최소 4, 배운 블록 안에서)'] = not pal_bad
+        if pal_bad: print(' 팔레트:', pal_bad)
         # ---- 아빠 화면: 암호(61)·통계(62)·탭(63) ----
         await pg.goto(URL); await pg.wait_for_timeout(300)
         await pg.click('[data-act=parent]'); await pg.wait_for_timeout(200)

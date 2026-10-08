@@ -277,11 +277,16 @@ window.BLOCKS = (() => {
     if (mission.max) { const n = countBlocks(bodyOf(progs.lead || [])); if (n > mission.max) return { ok: false, why: 'max', max: mission.max, n }; }
     return { ok: true };
   }
-  // 미션에 필요한 팔레트: 정답에 쓰인 블록 + 해금된 블록 중 1~2개 (CREQ-53: 3~6개)
+  // 미션에 필요한 팔레트: 정답(과 고치기 문제의 주어진 블록)에 쓰인 블록 + 해금된 블록 중 헷갈리는 것 2~3개, 최소 4개 (CREQ-53, v1.2.0)
+  // 헷갈리는 블록 = 필요한 블록과 같은 색(종류)인 것 먼저, 최근에 배운 것 먼저. 배운 블록이 모자라면 되는 만큼만
   function paletteFor(mission, unlocked) {
-    const need = new Set(); for (const p of [mission.sol].concat((mission.chars || []).map(c => c.sol))) for (const t of typesIn(parseProg(p))) if (!isHat(t)) need.add(t);
-    const out = [...need]; const extra = unlocked.filter(t => !need.has(t) && !isHat(t));
-    for (const t of extra) { if (out.length >= Math.max(3, need.size + 2)) break; out.push(t); }
+    const need = new Set();
+    for (const p of [mission.sol, mission.given].concat((mission.chars || []).flatMap(c => [c.sol, c.given]))) if (p) for (const t of typesIn(parseProg(p))) if (!isHat(t)) need.add(t);
+    const cats = new Set([...need].map(t => B[t].cat));
+    const out = [...need]; const extra = unlocked.filter(t => !need.has(t) && !isHat(t)).reverse();
+    extra.sort((a, b) => (cats.has(B[b].cat) ? 1 : 0) - (cats.has(B[a].cat) ? 1 : 0)); // 같은 색 먼저 (안정 정렬이라 그 안에서는 최근 순)
+    const want = Math.max(4, need.size + (need.size <= 2 ? 3 : 2));
+    for (const t of extra) { if (out.length >= want) break; out.push(t); }
     const order = ['motion', 'looks', 'sound', 'control', 'end', 'start'];
     return out.sort((a, b) => order.indexOf(B[a].cat) - order.indexOf(B[b].cat) || Object.keys(B).indexOf(a) - Object.keys(B).indexOf(b));
   }
