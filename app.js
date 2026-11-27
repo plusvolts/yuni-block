@@ -1,7 +1,7 @@
 /* 윤이 블록 — 앱 로직 (의존성 없음). 영어 앱 v1.3.3 뼈대 + 세 앱 공통 코드(아빠 화면·별·한국어 녹음) */
 (() => {
   'use strict';
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const C = window.CONTENT; const BK = window.BLOCKS; const B = C.blocks;
   const U = C.units;
   const DAYS = 5;
@@ -259,6 +259,22 @@
   }
 
   /* ================= 받은 보상 (공통 15·60) ================= */
+  /* ===== 공통 100: 별 목표 자동 보상 (목표를 채우면 바로 기록, 남은 별은 다음 목표로) ===== */
+  function checkGoal(quiet) {
+    const goal = Math.max(1, Number(S.settings.goalStars) || 50); let n = 0;
+    while (S.stars - S.goalBase >= goal && n < 20) { S.rewards.push({ date: today(), text: S.settings.goalText, stars: goal, auto: true }); S.goalBase += goal; n++; }
+    if (n) { save(); if (!quiet) showRewardWon(n); }
+    return n;
+  }
+  function showRewardWon(n) {
+    const old = document.getElementById('rewardWon'); if (old) old.remove();
+    const text = S.settings.goalText || '보상'; const left = rwCount().left;
+    const d = document.createElement('div'); d.id = 'rewardWon'; d.className = 'reward-won';
+    d.innerHTML = `<div class="reward-won-box"><div class="reward-won-em">🎁</div><h2>목표 달성! 보상을 받았어요</h2><p class="reward-won-text">${esc(text)}${n > 1 ? ` × ${n}` : ''}</p><p class="muted">아빠에게 말하면 받을 수 있어요 · 안 쓴 보상 ${left}개</p><button class="btn primary" type="button" data-act="rewardok">와! 신난다 🎉</button></div>`;
+    d.querySelector('[data-act=rewardok]').addEventListener('click', () => d.remove());
+    document.body.appendChild(d);
+    try { ko(`목표 달성! 보상을 받았어요. ${text}. 아빠에게 말해요!`); } catch (e) { /* ignore */ }
+  }
   function rwCount() { const n = S.rewards.length, u = S.rewards.filter(r => r.used).length; return { n, u, left: n - u }; }
   function rwHeadText() { const c = rwCount(); return `받은 보상 ${c.n}개 · 안 쓴 보상 ${c.left}개 · 사용완료 ${c.u}개`; }
   function rwSummary() { const c = rwCount(); return `아직 안 쓴 보상 ${c.left}개 · 사용완료 ${c.u}개`; }
@@ -269,12 +285,11 @@
       <div class="topbar"><button class="icon-btn" data-act="home" aria-label="처음으로">🏠</button><h2 class="title">🎁 받은 보상</h2></div>
       <div class="card goal" style="width:100%"><div class="row"><b>지금 목표: ${esc(S.settings.goalText)}</b><div class="spacer"></div><span class="muted">${Math.min(g, goal)} / ${goal}</span></div>
         <div class="goal-bar"><i style="width:${Math.min(100, Math.round(g / goal * 100))}%"></i></div>
-        ${g >= goal ? '<p style="margin:10px 0 0;font-weight:800">목표 달성! 아빠에게 보여줘요 🎉</p>' : `<p class="muted" style="margin:10px 0 0">별 ${goal - g}개만 더 모으면 돼요!</p>`}</div>
+        <p class="muted" style="margin:10px 0 0">별 ${goal - g}개만 더 모으면 보상을 받아요!${rwCount().left ? ' 안 쓴 보상은 아빠에게 말해요 🎁' : ''}</p></div>
       ${list.length ? `<p class="muted" style="margin:0;font-weight:800">${rwSummary()}</p>` : ''}
       ${list.length ? `<div class="grid">${list.map((r, i) => `<div class="tile${r.used ? ' used' : ''}"><span class="em">${r.used ? '✅' : '🎁'}</span><b>${esc(r.text)}</b><small>${esc(r.date)} · 별 ${r.stars}개</small><small>${list.length - i}번째 보상</small><span class="rw-tag${r.used ? ' done' : ''}">${r.used ? `사용완료 · ${esc(r.used)}` : '아직 안 썼어요'}</span></div>`).join('')}</div>`
         : '<p class="muted">아직 받은 보상이 없어요. 별을 모아서 첫 보상을 받아봐요!</p>'}
     </div>`, { home: homeScreen });
-    if (g >= goal) ko('목표 달성! 아빠에게 보여줘요!');
   }
 
   /* ================= 스티커북 (CREQ-58): 단원마다 한 페이지, 미션에서 완성한 것이 스티커 ================= */
@@ -363,7 +378,7 @@
   }
   // 별 (공통 18·64): 스스로 정답을 넣으면 1개(시도 횟수 무관), 못 넣고 넘어가면 0개, 문제당 한 번, 하루 끝 보너스 3, 하루 최대 50
   const DAY_STAR_MAX = 50, DAY_BONUS = 3;
-  function giveStars(n) { if (!n) return 0; n = Math.min(n, Math.max(0, DAY_STAR_MAX - DAY_BONUS - todayLog().stars)); if (n > 0) { S.stars += n; L && (L.earned += n); todayLog().stars += n; save(); const el = document.querySelector('.stars'); if (el) el.textContent = `⭐ ${S.stars}`; } return n; }
+  function giveStars(n) { if (!n) return 0; n = Math.min(n, Math.max(0, DAY_STAR_MAX - DAY_BONUS - todayLog().stars)); if (n > 0) { S.stars += n; L && (L.earned += n); todayLog().stars += n; save(); checkGoal(); const el = document.querySelector('.stars'); if (el) el.textContent = `⭐ ${S.stars}`; } return n; }
   function award(solved) {
     const key = `${L.s}:${L.i}`;
     let n = solved ? 1 : 0;
@@ -631,7 +646,7 @@
     S.pos = { u: nu, d: nd, s: 0 };
     const bonus = Math.max(0, Math.min(DAY_BONUS, DAY_STAR_MAX - todayLog().stars));
     S.stars += bonus; L.earned += bonus; todayLog().stars += bonus;
-    const lvUp = level() > L.levelBefore; S.level = level(); save();
+    const lvUp = level() > L.levelBefore; S.level = level(); save(); checkGoal();
     render('reward', `<div class="screen"><div class="reward">
       <div class="friends">${Object.keys(C.friends).map(id => friendHtml(id, true)).join('')}</div>
       <div class="bubble">오늘 블록 놀이 끝! 정말 잘했어, ${esc(childName())}!<small>내일 또 만나요 👋</small></div>
@@ -791,16 +806,14 @@
       <div class="topbar"><button class="icon-btn" data-act="back" aria-label="아빠 화면으로">⬅️</button><h2 class="title">🎁 받은 보상 관리</h2></div>
       <div class="card"><h3>지금 목표: ${esc(S.settings.goalText)}</h3>
         <div class="goal-bar"><i style="width:${Math.min(100, Math.round(g / goal * 100))}%"></i></div>
-        <p class="muted">모은 별 ${Math.min(g, goal)} / ${goal}${g >= goal ? ' · 목표 달성! 보상을 주고 아래 버튼으로 기록해요' : ''}</p>
-        <button class="btn small${g >= goal ? ' primary' : ''}" data-act="gave">🎁 보상 줬어요 (기록하고 목표 새로 시작)</button></div>
+        <p class="muted">모은 별 ${g} / ${goal} · 별 목표를 채우면 <b>자동으로 보상이 기록</b>되고 새 목표가 시작돼요(남는 별은 다음 목표로). 실제로 보상을 주면 아래에서 사용완료를 체크하세요. 목표 별 수·보상 이름은 ⚙️ 설정 탭에서 바꿔요</p></div>
       <div class="card"><h3 id="rwHead">${rwHeadText()}</h3>
         ${rows.length ? `<ul class="rw-rows">${rows.map(row).join('')}</ul><p class="muted">보상을 실제로 쓰면 “사용완료 체크”를 눌러 주세요. 윤이의 보상 목록에도 사용완료로 보여요. 다시 누르면 취소돼요.</p>`
-          : '<p class="muted">아직 기록된 보상이 없어요. 윤이에게 보상을 주면 위의 “🎁 보상 줬어요”를 눌러 기록하세요.</p>'}
+          : '<p class="muted">아직 받은 보상이 없어요. 윤이가 별 목표를 채우면 자동으로 여기에 기록되고, 사용완료를 체크할 수 있어요.</p>'}
       </div></div></div>`, {
       back: parentScreen,
       usedrw: i => { const r = S.rewards[+i]; if (!r) return; r.used = r.used ? null : today(); save(); const y = window.scrollY; rewardAdminScreen(); window.scrollTo(0, y); toast(r.used ? '사용완료로 표시했어요' : '사용 전으로 되돌렸어요'); },
       delrw: (i, btn) => { if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = '한 번 더 누르면 삭제'; return; } S.rewards.splice(+i, 1); save(); const y = window.scrollY; rewardAdminScreen(); window.scrollTo(0, y); },
-      gave: () => { S.rewards.push({ date: today(), text: S.settings.goalText, stars: Number(S.settings.goalStars) }); S.goalBase = S.stars; save(); toast('보상을 기록했어요. 새 목표를 시작해요!'); rewardAdminScreen(); },
     });
   }
   function specScreen() {
@@ -880,7 +893,6 @@
       </div>
       <div class="row" style="margin-top:12px;flex-wrap:wrap">
         <button class="btn small" data-act="unlock">오늘 시간 잠금 풀기</button>
-        <button class="btn small" data-act="gave">🎁 보상 줬어요 (목표 새로 시작)</button>
         <button class="btn small" data-act="reset" id="resetBtn">전체 초기화 (별·보상·설정까지)</button>
       </div></div>
       ${pinCard()}
@@ -935,8 +947,8 @@
         if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = '정말 진도 초기화? 한 번 더 누르기'; return; }
         S.pos = { u: 0, d: 1, s: 0 }; S.done = {}; S.learned = {}; S.weak = {}; S.hints = {}; S.level = 0; save(); toast('진도를 처음으로 돌렸어요'); parentScreen();
       },
-      star: a => { S.stars = Math.max(0, S.stars + Number(a)); S.goalBase = Math.min(S.goalBase, S.stars); save(); parentScreen(); },
-      starset: () => { const v = parseInt(document.getElementById('starSet').value, 10); if (!(v >= 0)) return toast('0 이상의 숫자를 적어주세요'); S.stars = v; S.goalBase = Math.min(S.goalBase, S.stars); save(); toast(`별을 ${v}개로 맞췄어요`); parentScreen(); },
+      star: a => { S.stars = Math.max(0, S.stars + Number(a)); S.goalBase = Math.min(S.goalBase, S.stars); save(); if (checkGoal(true)) toast('별 목표를 채워 보상이 기록됐어요'); parentScreen(); },
+      starset: () => { const v = parseInt(document.getElementById('starSet').value, 10); if (!(v >= 0)) return toast('0 이상의 숫자를 적어주세요'); S.stars = v; S.goalBase = Math.min(S.goalBase, S.stars); save(); if (checkGoal(true)) toast('별 목표를 채워 보상이 기록됐어요'); toast(`별을 ${v}개로 맞췄어요`); parentScreen(); },
       spec: specScreen, rewardadmin: rewardAdminScreen,
       checkver: async () => {
         const info = document.getElementById('verInfo'); if (info) info.textContent = '· 확인 중…';
@@ -949,14 +961,13 @@
       doupdate: applyUpdate,
       kotest: () => { hush(); ko('블록을 끌어다 붙이고 실행을 눌러 봐! 오늘 블록 놀이 끝! 정말 잘했어, 윤이.'); },
       unlock: () => { S.override = today(); save(); toast('오늘은 시간 제한 없이 할 수 있어요'); },
-      gave: () => { S.rewards.push({ date: today(), text: S.settings.goalText, stars: Number(S.settings.goalStars) }); S.goalBase = S.stars; save(); toast('보상을 기록했어요. 새 목표를 시작해요!'); parentScreen(); },
       reset: (x, btn) => { if (btn.dataset.sure) { S = defaults(); save(); toast('초기화했어요'); homeScreen(); } else { btn.dataset.sure = 1; btn.textContent = '정말 초기화? 한 번 더 누르기'; } },
     });
     ptabReveal();
     const lf = document.getElementById('loadFile');
     if (lf) lf.addEventListener('change', () => { const f = lf.files[0]; if (!f) return; f.text().then(txt => { if (restore(txt)) { toast('백업을 불러왔어요!'); parentScreen(); } else toast('백업 파일이 올바르지 않아요'); }); });
     document.querySelectorAll('[data-set]').forEach(el => el.addEventListener('change', () => {
-      const k = el.dataset.set; S.settings[k] = el.type === 'number' ? Number(el.value) : el.value.trim(); save(); toast('저장했어요');
+      const k = el.dataset.set; S.settings[k] = el.type === 'number' ? Number(el.value) : el.value.trim(); save(); toast('저장했어요'); if (k === 'goalStars' && checkGoal(true)) toast('별 목표를 채워 보상이 기록됐어요');
     }));
   }
 
@@ -966,7 +977,8 @@
   }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* */ }
   document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
-  window.YUNI = { get state() { return S; }, get act() { return L && !L.intro ? L.acts[L.i] : null; }, get lesson() { return L; }, get stage() { return stage; }, get ws() { return ws; }, buildStep: s => buildStep(L.u, L.d, s), parseCode, unlockedUpTo, level, screen: () => screen, click: a => H[a] && H[a]() }; // 테스트용
+  window.YUNI = { get state() { return S; }, checkGoal, get act() { return L && !L.intro ? L.acts[L.i] : null; }, get lesson() { return L; }, get stage() { return stage; }, get ws() { return ws; }, buildStep: s => buildStep(L.u, L.d, s), parseCode, unlockedUpTo, level, screen: () => screen, click: a => H[a] && H[a]() }; // 테스트용
+  checkGoal(); // 공통 100: 예전에 채운 목표가 있으면 바로 보상 기록
   homeScreen();
   setTimeout(() => { if (!/^https?:/.test(location.protocol) || window.__SPEC_INLINE || navigator.onLine === false) return;
     checkUpdate().then(v => { if (v && isNewer(v, APP_VERSION) && screen === 'home') toast(`새 버전 v${v}이 있어요. 아빠 화면에서 업데이트하세요`); }).catch(() => {}); }, 3000);

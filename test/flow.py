@@ -3,8 +3,10 @@
 # v1.2.0: 복습 미션 2개(둘째 날부터, 약한 블록 우선), 미션 힌트 순서(1 격려 → 2 빠진 블록 강조 → 3 흰 자리 → 4 정답·다음▶), 팔레트 개수(필요 블록 + 2~3, 최소 4)
 import asyncio, sys, json, os
 from playwright.async_api import async_playwright
+JS100 = "(()=>{const S=YUNI.state; const g=Math.max(1,Number(S.settings.goalStars)); const snap=JSON.stringify([S.stars,S.goalBase,S.rewards]); const r0=S.rewards.length, b0=S.goalBase; window.__rwAuto=false; S.stars=b0+g*2+3; const n=YUNI.checkGoal(); let ok=n===2 && S.rewards.length===r0+2 && S.goalBase===b0+g*2 && S.stars-S.goalBase===3 && S.rewards[r0].auto===true && S.rewards[r0].stars===g && !!document.getElementById('rewardWon'); const btn=document.querySelector('[data-act=rewardok]'); if(btn) btn.click(); ok=ok && !document.getElementById('rewardWon') && !document.querySelector('[data-act=gave]'); window.__rwAuto=true; const [a,b,c]=JSON.parse(snap); S.stars=a; S.goalBase=b; S.rewards=c; return ok;})()"  # 공통 100: 목표 2번 채우면 보상 2개·남은 별 3 이월·축하 화면 → 확인으로 닫힘·보상 줬어요 버튼 없음 (검사 뒤 원래 상태로)
 URL = 'http://localhost:%s/' % os.environ.get('PORT', '8765')
 MOCK = r"""
+window.__rwAuto = true; setInterval(() => { const d = document.getElementById('rewardWon'); if (d && window.__rwAuto) d.remove(); }, 30); // 테스트: 공통 100 축하 화면은 자동으로 닫음(JS100 검사 때만 열어 둠)
 window.speechSynthesis.speak = function(u){ window.__said=(window.__said||[]); window.__said.push(u.text); setTimeout(()=>u.onend&&u.onend(), 5); };
 window.speechSynthesis.cancel = function(){};
 window.__KO_LOG = [];
@@ -211,6 +213,7 @@ async def run(name, vw, vh, mobile):
         REQ['공통 63 탭 6개, 패널 1개만 보임'] = await pg.evaluate("document.querySelectorAll('.ptab').length===6 && [...document.querySelectorAll('.ppanel')].filter(p=>!p.hidden).length===1")
         await pg.click('[data-act=ptab][data-arg=stats]'); await pg.wait_for_timeout(200)
         REQ['공통 62 통계 탭 날짜별 7줄'] = await pg.evaluate("document.querySelectorAll('.stat-row').length===7 && document.querySelector('.stat-row.today')!==null")
+        REQ['공통 100 별 목표 2번 채우면 보상 2개 자동 기록·남은 별 이월·축하 화면'] = await pg.evaluate(JS100)
         await pg.screenshot(path=f'../shots/{name}-7-parent-stats.png')
         await pg.click('[data-act=ptab][data-arg=settings]'); await pg.wait_for_timeout(200)
         REQ['CREQ-59 리딩 캐릭터 고르기 6종'] = await pg.evaluate("document.querySelector('[data-set=leader]').options.length===6")
